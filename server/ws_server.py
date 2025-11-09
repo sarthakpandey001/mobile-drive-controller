@@ -7,6 +7,7 @@ import threading
 import time
 from pynput import keyboard
 from pynput.keyboard import Key, Controller
+import math
 
 import websockets
 
@@ -26,14 +27,21 @@ class GameController:
         self.right_keys = {'9': 1.0, '8': 0.8, '7': 0.6, '6': 0.4}  # Keys and their duty cycles
         self.left_pressed = False
         self.right_pressed = False
+        # accelerate/brake mapping to keys 'w' and 's'
+        self.accelerate_pressed = False
+        self.brake_pressed = False
+        self.space_pressed = False
         self.running = True
         # Start the duty cycle threads
         self.left_thread = threading.Thread(target=self._left_duty_cycle)
         self.right_thread = threading.Thread(target=self._right_duty_cycle)
+        self.accel_thread = threading.Thread(target=self._accel_brake_loop)
         self.left_thread.daemon = True
         self.right_thread.daemon = True
+        self.accel_thread.daemon = True
         self.left_thread.start()
         self.right_thread.start()
+        self.accel_thread.start()
         self.duty_cycle = 0.0
         self.cycle_step = 0.2
 
@@ -60,6 +68,63 @@ class GameController:
                 self.keyboard.release(Key.right)
                 time.sleep(0.1)
         self.keyboard.release(Key.right)
+
+    def _accel_brake_loop(self):
+        """Hold/release 'w' for accelerate and 's' for brake based on flags.
+        Simple loop that presses when flag is true and releases when false.
+        """
+        try:
+            while self.running:
+                # Accelerate -> hold 'w'
+                if self.accelerate_pressed:
+                    try:
+                        self.keyboard.press('w')
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        self.keyboard.release('w')
+                    except Exception:
+                        pass
+
+                # Brake -> hold 's'
+                if self.brake_pressed:
+                    try:
+                        self.keyboard.press('s')
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        self.keyboard.release('s')
+                    except Exception:
+                        pass
+
+                # Spacebar -> hold space when requested
+                if self.space_pressed:
+                    try:
+                        self.keyboard.press(Key.space)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        self.keyboard.release(Key.space)
+                    except Exception:
+                        pass
+
+                time.sleep(0.05)
+        finally:
+            try:
+                self.keyboard.release('w')
+            except Exception:
+                pass
+            try:
+                self.keyboard.release('s')
+            except Exception:
+                pass
+            try:
+                self.keyboard.release(Key.space)
+            except Exception:
+                pass
 
 async def handle(ws):
     peer = ws.remote_address
@@ -91,7 +156,11 @@ async def handle(ws):
                 gamma = data.get("gamma")
                 controller.left_pressed = beta < 0
                 controller.right_pressed = beta > 0
-                controller.duty_cycle = min(max(abs(beta) / 60.0, 0.0), 1.0)
+                controller.duty_cycle = math.pow(min(max(abs(beta) / 80.0, 0.0), 1.0), 0.8)
+                # accept optional accelerate/brake booleans
+                controller.accelerate_pressed = bool(data.get('accelerate'))
+                controller.brake_pressed = bool(data.get('brake'))
+                controller.space_pressed = bool(data.get('space'))
                 # logging.info("rotations from %s beta=%s duty_cycle=%.2f left=%s right=%s",
                 #              peer, beta, controller.duty_cycle, controller.left_pressed, controller.right_pressed)
             else:
